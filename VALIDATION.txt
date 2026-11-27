@@ -1,0 +1,2 @@
+PASS: Python syntax, Bash syntax, YAML parsing, original source patch applicability (both patches), synthetic merge test (private fixture preserved, obsolete logs and patches removed).
+NOT RUN: actual GitHub Actions run, latest upstream patch compatibility, current Debian APT resolution, server compilation, offline restore of new build, dummy-run, Audit Toolkit regression. No Heroes III data included.

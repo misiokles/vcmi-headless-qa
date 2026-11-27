@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd /work
+[[ "${UPSTREAM_SHA:-}" =~ ^[0-9a-f]{40}$ ]]
+mkdir -p out/logs out/release out/update/{source,runtime,dependencies,patches,logs}
+exec > >(tee -a out/logs/build-process.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+mapfile -t deps < scripts/dependencies.txt
+apt-get install -y --no-install-recommends ca-certificates git build-essential cmake ninja-build pkg-config python3 zip unzip patch "${deps[@]}"
+# Keep the same package inventory as the original offline environment, with current installed versions.
+mapfile -t offline < scripts/offline-packages.txt
+apt-get install -y --no-install-recommends "${offline[@]}"
+mkdir -p /work/out/debs/packages
+cd /work/out/debs/packages
+for name in "${offline[@]}"; do
+    version=$(dpkg-query -W -f='${Version}' "$name")
+    apt-get download "$name=$version"
+done
+cd /work/out/debs
+cp /work/scripts/dependencies.txt REQUESTED_PACKAGES.txt
+printf 'Debian 13 amd64\n' > ARCHITECTURE.txt
+printf 'Debian APT; versions from build container\n' > ORIGIN.txt
+sha256sum packages/*.deb > SHA256SUMS.txt
+for f in packages/*.deb; do dpkg-deb -f "$f" Package Version Architecture | paste -sd '\t'; done > DOWNLOADED_PACKAGES.tsv
+zip -q -r /work/out/update/dependencies/VCMI_Debian13_Libraries.zip .
+cd /work
+git init -q upstream
+git -C upstream remote add origin https://github.com/vcmi/vcmi.git
+git -C upstream fetch --no-tags --depth=1 origin "$UPSTREAM_SHA"
+git -C upstream checkout --detach FETCH_HEAD
+[[ $(git -C upstream rev-parse HEAD) == "$UPSTREAM_SHA" ]]
+git -C upstream archive --format=zip --prefix=vcmi-develop/ -o /work/out/update/source/vcmi-develop.zip HEAD
+# Keep patches isolated to this test build; stop on ambiguity instead of force applying.
+for p in /work/patches/*.patch; do
+  if git -C upstream apply --check "$p"; then
+    git -C upstream apply "$p"
+    cp "$p" out/update/patches/
+    echo "APPLIED $(basename "$p")"
+  elif git -C upstream apply --reverse --check "$p"; then
+    echo "ALREADY PRESENT UPSTREAM $(basename "$p")"
+  else
+    echo "BLOCKED: patch needs review: $p" >&2; exit 1
+  fi
+done
+cmake -S upstream -B build -G Ninja \
+ -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE='-O0 -DNDEBUG' \
+ -DENABLE_CLIENT=OFF -DENABLE_SERVER=ON -DENABLE_EDITOR=OFF \
+ -DENABLE_LAUNCHER=OFF -DENABLE_LOBBY=OFF -DENABLE_TEST=OFF \
+ -DENABLE_MMAI=OFF -DENABLE_NULLKILLER2_AI=OFF -DENABLE_BATTLE_AI=ON \
+ -DENABLE_PCH=ON -DCOPY_CONFIG_ON_BUILD=ON 2>&1 | tee out/logs/configure.log
+cmake --build build --target vcmiserver -j 2 2>&1 | tee out/logs/build.log
+export LD_LIBRARY_PATH=/work/build/bin
+build/bin/vcmiserver --version 2>&1 | tee out/logs/version.log
+build/bin/vcmiserver --help > out/logs/help.log 2>&1
+ldd build/bin/vcmiserver | tee out/logs/ldd.log
+if grep -q 'not found' out/logs/ldd.log; then exit 1; fi
+# Include compiled libraries, not temporary objects or original Heroes III assets.
+python3 scripts/package_update.py

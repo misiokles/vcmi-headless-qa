@@ -1,0 +1,77 @@
+name: VCMI headless QA
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 8 * * 1' # Monday 08:17 UTC (09:17 CET / 10:17 CEST)
+permissions:
+  contents: read
+concurrency:
+  group: vcmi-headless-weekly
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check upstream and last published build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check_upstream.sh
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile in Debian 13 and package
+        env:
+          UPSTREAM_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          docker run --rm --platform linux/amd64 \
+            -e UPSTREAM_SHA -v "$PWD:/work" -w /work debian:13 \
+            bash scripts/build_headless.sh
+      - name: Upload build logs (also on failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ github.run_id }}
+          path: out/logs/
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: headless-update-${{ needs.plan.outputs.sha }}
+          path: out/release/*
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: headless-update-${{ needs.plan.outputs.sha }}
+          path: release
+      - name: Publish verified build-only update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          gh release create "headless-$SHA" --target "$GITHUB_SHA" --latest \
+            --title "VCMI headless ${SHA:0:12} (build smoke only)" \
+            --notes "Upstream commit: $SHA. Debian 13 amd64. Build, version and help passed; game data, full battle and mod QA NOT RUN. Merge with your local private base archive using the starter script." \
+            ./*

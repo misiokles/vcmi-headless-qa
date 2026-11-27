@@ -1,0 +1,9 @@
+/out/
+/upstream/
+/build/
+/restored/
+/data_user/
+*.zip
+*.deb
+*.tar.gz
+__pycache__/

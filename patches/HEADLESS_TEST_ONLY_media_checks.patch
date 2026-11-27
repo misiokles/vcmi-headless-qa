@@ -1,0 +1,53 @@
+--- a/lib/modding/CModHandler.cpp
++++ b/lib/modding/CModHandler.cpp
+@@ -328,6 +328,7 @@
+ 
+ static std::string testAnimation(const CModHandler & modHandler, const std::string & path, const std::string & scope)
+ {
++	if (std::getenv("VCMI_HEADLESS_TEST_STUB_MEDIA")) return "";
+ 	TEST_FILE(scope, "Sprites/", path, EResType::ANIMATION);
+ 	TEST_FILE(scope, "Sprites/", path, EResType::JSON);
+ 	return "Animation file \"" + path + "\" was not found";
+@@ -341,6 +342,7 @@
+ 
+ static std::string musicFile(const CModHandler & modHandler, const JsonNode & node)
+ {
++	if (std::getenv("VCMI_HEADLESS_TEST_STUB_MEDIA")) return "";
+ 	TEST_FILE(node.getModScope(), "Music/", node.String(), EResType::SOUND);
+ 	TEST_FILE(node.getModScope(), "", node.String(), EResType::SOUND);
+ 	return "Music file \"" + node.String() + "\" was not found";
+@@ -348,6 +350,7 @@
+ 
+ static std::string soundFile(const CModHandler & modHandler, const JsonNode & node)
+ {
++	if (std::getenv("VCMI_HEADLESS_TEST_STUB_MEDIA")) return "";
+ 	TEST_FILE(node.getModScope(), "Sounds/", node.String(), EResType::SOUND);
+ 	return "Sound file \"" + node.String() + "\" was not found";
+ }
+@@ -359,6 +362,7 @@
+ 
+ static std::string imageFile(const CModHandler & modHandler, const JsonNode & node)
+ {
++	if (std::getenv("VCMI_HEADLESS_TEST_STUB_MEDIA")) return "";
+ 	TEST_FILE(node.getModScope(), "Data/", node.String(), EResType::IMAGE);
+ 	TEST_FILE(node.getModScope(), "Sprites/", node.String(), EResType::IMAGE);
+ 	if (node.String().find(':') != std::string::npos)
+@@ -368,6 +372,7 @@
+ 
+ static std::string videoFile(const CModHandler & modHandler, const JsonNode & node)
+ {
++	if (std::getenv("VCMI_HEADLESS_TEST_STUB_MEDIA")) return "";
+ 	TEST_FILE(node.getModScope(), "Video/", node.String(), EResType::VIDEO);
+ 	TEST_FILE(node.getModScope(), "Video/", node.String(), EResType::VIDEO_LOW_QUALITY);
+ 	return "Video file \"" + node.String() + "\" was not found";
+--- a/lib/CCreatureHandler.cpp
++++ b/lib/CCreatureHandler.cpp
+@@ -604,7 +604,7 @@
+ 		cre->growth = fixedGrowth;
+ 	}
+ 
+-	if (!node["disabled"].Bool() &&
++	if (!std::getenv("VCMI_HEADLESS_TEST_STUB_MEDIA") && !node["disabled"].Bool() &&
+ 		!context.filesystem.existsResource(cre->animDefName) &&
+ 		!context.filesystem.existsResource(cre->animDefName.toType<EResType::JSON>()) &&
+ 		!context.filesystem.existsResource(cre->animDefName.addPrefix("SPRITES/")) &&

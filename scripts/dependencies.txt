@@ -1,0 +1,15 @@
+libboost-dev
+libboost-filesystem-dev
+libboost-program-options-dev
+libboost-date-time-dev
+libboost-iostreams-dev
+libtbb-dev
+libluajit-5.1-dev
+liblua5.3-dev
+libminizip-dev
+zlib1g-dev
+liblzma-dev
+libsqlite3-dev
+libfmt-dev
+libcurl4-openssl-dev
+libzstd-dev
