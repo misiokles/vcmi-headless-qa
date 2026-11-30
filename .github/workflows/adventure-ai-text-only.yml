@@ -1,0 +1,49 @@
+name: VCMI Adventure AI Text-only QA
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_sha:
+        description: "Exact upstream commit (40 hex digits)"
+        required: true
+        default: "48573209308dd002782c783f6d9756f6272c6ef2"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/adventure-ai-text-only.yml"
+      - "scripts/build_adventure_ai_text_only.sh"
+      - "patches/adventure-ai-text-only/**"
+permissions:
+  contents: read
+concurrency:
+  group: vcmi-adventure-ai-text-only-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build isolated text-only QA profile in Debian 13
+        env:
+          UPSTREAM_SHA: ${{ inputs.upstream_sha || '48573209308dd002782c783f6d9756f6272c6ef2' }}
+        run: |
+          docker run --rm --platform linux/amd64 \
+            -e UPSTREAM_SHA -v "$PWD:/work" -w /work debian:13 \
+            bash scripts/build_adventure_ai_text_only.sh
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adventure-ai-text-only-logs-${{ github.run_id }}
+          path: out-adventure-text-only/logs/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload build-only package
+        uses: actions/upload-artifact@v4
+        with:
+          name: adventure-ai-text-only-build-${{ inputs.upstream_sha || '48573209308dd002782c783f6d9756f6272c6ef2' }}
+          path: out-adventure-text-only/package/
+          if-no-files-found: error
+          retention-days: 14

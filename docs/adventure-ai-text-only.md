@@ -1,0 +1,7 @@
+# Adventure AI Text-only QA — experimental
+
+No proprietary media, no dummy LOD/DEF/palette files. Use locally held authorized game text data only; do not publish them. Independent build/profile, not a production engine. Existing standard Adventure AI and Headless Core remain unchanged.
+
+The client entry point skips only the two graphical startup probes when both --headless and VCMI_HEADLESS_TEST_STUB_MEDIA=1 are present. The existing QA-only media-check patch also skips media-reference validation under that environment variable. Never set it in a standard game/client session. Text/config, identifiers, map validation, AI and game rules remain subject to their normal paths; actual runtime behavior must still be tested. The package contains the exact applied diff plus the original upstream source archive and hashes. CI confirms build/version/help/ldd, not actual gameplay. Reuse the matching offline dependency pack only after local ldd and checksum verification. No asset/audio/animation QA claim.
+
+AI-03 acceptance: use a valid two-player map with correct installed mod set; observe real Nullkiller2 creation for both players, successful load, autonomous actions and completed turns, and a clear termination classification. A fatal startup log is FAIL even if exit status is zero. No fabricated PASS if a map or a required non-media resource is missing. No automatic publishing of user game texts or saves.
