@@ -1,0 +1,100 @@
+name: VCMI Adventure AI Offline Runtime
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Successful Adventure AI build run ID (empty: discover latest)"
+        required: false
+        type: string
+  pull_request:
+    branches: [main]
+    paths: [".github/workflows/adventure-ai-offline.yml"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Discover successful non-expired build
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REQUESTED_RUN: ${{ inputs.build_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_RUN" ]]; then
+            [[ "$REQUESTED_RUN" =~ ^[0-9]+$ ]]
+            ids="$REQUESTED_RUN"
+          else
+            ids=$(gh api "repos/$REPO/actions/workflows/adventure-ai.yml/runs?status=success&per_page=30" --jq '.workflow_runs[].id')
+          fi
+          for id in $ids; do
+            run=$(gh api "repos/$REPO/actions/runs/$id")
+            jq -e '.conclusion=="success" and .path==".github/workflows/adventure-ai.yml"' <<< "$run" >/dev/null || continue
+            name=$(gh api "repos/$REPO/actions/runs/$id/artifacts" --jq '[.artifacts[] | select(.expired==false and (.name|startswith("adventure-ai-build-")))] | sort_by(.created_at) | last | .name // empty')
+            if [[ -n "$name" ]]; then
+              echo "run=$id" >> "$GITHUB_OUTPUT"
+              echo "name=$name" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No successful non-expired build artifact" >&2
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          name: ${{ steps.build.outputs.name }}
+          path: build-input
+      - name: Verify original package and collect Debian runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd build-input && sha256sum -c SHA256SUMS.txt)
+          mkdir -p offline-output/debs
+          docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work debian:13 bash -euxo pipefail -c '
+            dpkg-query -W -f="\${binary:Package}\t\${Version}\n" | sort > /tmp/before
+            apt-get update
+            apt-get install -y --no-install-recommends libboost-filesystem1.83.0 libboost-program-options1.83.0 libtbb12 libluajit-5.1-2 libminizip1t64 libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-mixer-2.0-0 libsdl2-ttf-2.0-0 libsquish0
+            dpkg-query -W -f="\${binary:Package}\t\${Version}\n" | sort > /tmp/after
+            comm -13 /tmp/before /tmp/after > /work/offline-output/DEBIAN_DELTA.tsv
+            cp /tmp/after /work/offline-output/DEBIAN_RUNTIME_PACKAGES.tsv
+            cd /work/offline-output/debs
+            while IFS="$(printf "\t")" read -r name version; do
+              apt-get download "$name=$version"
+            done < ../DEBIAN_DELTA.tsv
+            sha256sum ./*.deb > ../DEBS_SHA256SUMS.txt
+          '
+      - name: Verify in fresh Debian container without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --platform linux/amd64 -v "$PWD:/work" -w /work debian:13 bash -euxo pipefail -c '
+            cd offline-output/debs
+            sha256sum -c ../DEBS_SHA256SUMS.txt
+            dpkg -i ./*.deb
+            dpkg --audit
+            mkdir /tmp/runtime
+            tar -xzf /work/build-input/runtime.tar.gz -C /tmp/runtime
+            cd /tmp/runtime
+            export LD_LIBRARY_PATH="$PWD"
+            for exe in vcmiclient vcmiserver; do
+              ldd "./$exe" | tee "/work/offline-output/$exe-ldd.log"
+              ! grep -q "not found" "/work/offline-output/$exe-ldd.log"
+              "./$exe" --version
+              "./$exe" --help >/dev/null
+            done
+          ' 2>&1 | tee offline-output/offline-smoke.log
+          cp build-input/STATUS_BUILD.json offline-output/SOURCE_BUILD_STATUS.json
+          cp build-input/SHA256SUMS.txt offline-output/SOURCE_BUILD_SHA256SUMS.txt
+          printf '%s\n' 'Offline runtime dependency smoke PASS; gameplay NOT RUN; no game data included.' > offline-output/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adventure-ai-offline-${{ steps.build.outputs.run }}
+          path: offline-output/
+          retention-days: 14
+          if-no-files-found: error
