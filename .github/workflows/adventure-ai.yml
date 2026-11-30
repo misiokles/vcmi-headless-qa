@@ -1,0 +1,48 @@
+name: VCMI Adventure AI QA
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_sha:
+        description: "Exact 40-character VCMI upstream commit"
+        required: true
+        default: "48573209308dd002782c783f6d9756f6272c6ef2"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/adventure-ai.yml"
+      - "scripts/build_adventure_ai.sh"
+permissions:
+  contents: read
+concurrency:
+  group: vcmi-adventure-ai-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build-adventure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build native headless client and server in Debian 13
+        env:
+          UPSTREAM_SHA: ${{ inputs.upstream_sha || '48573209308dd002782c783f6d9756f6272c6ef2' }}
+        run: |
+          docker run --rm --platform linux/amd64 \
+            -e UPSTREAM_SHA -v "$PWD:/work" -w /work debian:13 \
+            bash scripts/build_adventure_ai.sh
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adventure-ai-logs-${{ github.run_id }}
+          path: out-adventure/logs/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload build-only package
+        uses: actions/upload-artifact@v4
+        with:
+          name: adventure-ai-build-${{ inputs.upstream_sha || '48573209308dd002782c783f6d9756f6272c6ef2' }}
+          path: out-adventure/package/
+          if-no-files-found: error
+          retention-days: 14
