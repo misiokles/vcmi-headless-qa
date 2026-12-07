@@ -11,8 +11,24 @@ apt-get install -y --no-install-recommends ca-certificates git build-essential c
 # Keep the same package inventory as the original offline environment, with current installed versions.
 mapfile -t offline < scripts/offline-packages.txt
 apt-get install -y --no-install-recommends "${offline[@]}" qt6-base-dev
-# Include newly installed Qt dependencies in the offline package inventory.
-mapfile -t offline < <(printf "%s\n" "${offline[@]}" $(dpkg-query -W -f='${binary:Package}\n' | grep -E "^(libqt6|qt6-)" ) | sort -u)
+# Include the installed recursive Depends/Pre-Depends closure, not just
+# package names beginning with libqt6. QtCore also needs libb2-1, for example.
+apt-get install -y --no-install-recommends libb2-1
+apt-cache depends --recurse --installed --no-recommends --no-suggests \
+  --no-conflicts --no-breaks --no-replaces --no-enhances \
+  qt6-base-dev libb2-1 > /tmp/qt-dependency-closure.txt
+mapfile -t qt_closure < <(awk '/^[a-zA-Z0-9][a-zA-Z0-9.+:-]*$/ {print}' /tmp/qt-dependency-closure.txt | sort -u)
+mapfile -t offline < <(
+    {
+      printf '%s\n' "${offline[@]}"
+      dpkg-query -W -f='${binary:Package}\n' | grep -E '^(libqt6|qt6-):?|^libb2-1(:|$)'
+      for pkg in "${qt_closure[@]}"; do
+        if [[ $(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true) == installed ]]; then
+          dpkg-query -W -f='${binary:Package}\n' "$pkg"
+        fi
+      done
+    } | sort -u
+)
 mkdir -p /work/out/debs/packages
 cd /work/out/debs/packages
 for name in "${offline[@]}"; do
