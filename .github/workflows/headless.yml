@@ -7,6 +7,10 @@ on:
         type: string
         required: false
         default: ''
+      build_editor:
+        description: Include map editor and RMG tools (optional)
+        type: boolean
+        default: false
       force_build:
         description: Force rebuild without upstream changes
         type: boolean
@@ -32,7 +36,7 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          FORCE_BUILD: ${{ (inputs.force_build || github.ref != 'refs/heads/main' || inputs.upstream_sha != '') && 'true' || 'false' }}
+          FORCE_BUILD: ${{ (inputs.force_build || inputs.build_editor || github.ref != 'refs/heads/main' || inputs.upstream_sha != '') && 'true' || 'false' }}
           REQUESTED_UPSTREAM_SHA: ${{ inputs.upstream_sha || '' }}
         run: bash scripts/check_upstream.sh
   build:
@@ -47,18 +51,20 @@ jobs:
       - name: Compile in Debian 13 and package
         env:
           UPSTREAM_SHA: ${{ needs.plan.outputs.sha }}
+          BUILD_EDITOR: ${{ inputs.build_editor && 'true' || 'false' }}
         run: |
           docker run --rm --platform linux/amd64 \
-            -e UPSTREAM_SHA -v "$PWD:/work" -w /work debian:13 \
+            -e UPSTREAM_SHA -e BUILD_EDITOR -v "$PWD:/work" -w /work debian:13 \
             bash scripts/build_headless.sh
       - name: Restore packaged runtime in fresh network-disabled Debian 13
         env:
           UPSTREAM_SHA: ${{ needs.plan.outputs.sha }}
+          BUILD_EDITOR: ${{ inputs.build_editor && 'true' || 'false' }}
         shell: bash
         run: |
           set -o pipefail
           docker run --rm --network none --platform linux/amd64 \
-            -e UPSTREAM_SHA -v "$PWD:/work:ro" -w /work debian:13 \
+            -e UPSTREAM_SHA -e BUILD_EDITOR -v "$PWD:/work:ro" -w /work debian:13 \
             bash scripts/test_offline_runtime.sh 2>&1 | tee out/logs/offline-runtime.log
       - name: Upload build logs (also on failure)
         if: always()
@@ -70,13 +76,13 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
-          name: headless-update-${{ needs.plan.outputs.sha }}
+          name: headless-update-${{ needs.plan.outputs.sha }}${{ inputs.build_editor && '-rmg' || '' }}
           path: out/release/*
           if-no-files-found: error
           retention-days: 14
   publish:
     needs: [plan, build]
-    if: github.ref == 'refs/heads/main' && inputs.upstream_sha == ''
+    if: github.ref == 'refs/heads/main' && inputs.upstream_sha == '' && !inputs.build_editor
     runs-on: ubuntu-24.04
     permissions:
       contents: write
