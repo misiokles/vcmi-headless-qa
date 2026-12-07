@@ -10,7 +10,13 @@ mapfile -t deps < scripts/dependencies.txt
 apt-get install -y --no-install-recommends ca-certificates git build-essential cmake ninja-build pkg-config python3 zip unzip patch "${deps[@]}"
 # Keep the same package inventory as the original offline environment, with current installed versions.
 mapfile -t offline < scripts/offline-packages.txt
-apt-get install -y --no-install-recommends "${offline[@]}" qt6-base-dev
+apt-get install -y --no-install-recommends "${offline[@]}"
+editor=OFF
+targets=(vcmiserver)
+if [[ "${BUILD_EDITOR:-false}" == true ]]; then
+  editor=ON
+  targets+=(vcmieditor)
+  apt-get install -y --no-install-recommends qt6-base-dev
 # Include the installed recursive Depends/Pre-Depends closure, not just
 # package names beginning with libqt6. QtCore also needs libb2-1, for example.
 apt-get install -y --no-install-recommends libb2-1
@@ -29,6 +35,7 @@ mapfile -t offline < <(
       done
     } | sort -u
 )
+fi
 mkdir -p /work/out/debs/packages
 cd /work/out/debs/packages
 for name in "${offline[@]}"; do
@@ -63,18 +70,20 @@ for p in /work/patches/*.patch; do
 done
 cmake -S upstream -B build -G Ninja \
  -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE='-O0 -DNDEBUG' \
- -DENABLE_CLIENT=OFF -DENABLE_SERVER=ON -DENABLE_EDITOR=ON -DENABLE_TEMPLATE_EDITOR=OFF -DENABLE_TRANSLATIONS=OFF \
+ -DENABLE_CLIENT=OFF -DENABLE_SERVER=ON -DENABLE_EDITOR="$editor" -DENABLE_TEMPLATE_EDITOR=OFF -DENABLE_TRANSLATIONS=OFF \
  -DENABLE_LAUNCHER=OFF -DENABLE_LOBBY=OFF -DENABLE_TEST=OFF \
  -DENABLE_MMAI=OFF -DENABLE_NULLKILLER2_AI=OFF -DENABLE_BATTLE_AI=ON \
  -DENABLE_PCH=ON -DCOPY_CONFIG_ON_BUILD=ON 2>&1 | tee out/logs/configure.log
-cmake --build build --target vcmiserver vcmieditor -j 2 2>&1 | tee out/logs/build.log
+cmake --build build --target "${targets[@]}" -j 2 2>&1 | tee out/logs/build.log
 export LD_LIBRARY_PATH=/work/build/bin
 build/bin/vcmiserver --version 2>&1 | tee out/logs/version.log
 build/bin/vcmiserver --help > out/logs/help.log 2>&1
 ldd build/bin/vcmiserver | tee out/logs/ldd.log
 if grep -q 'not found' out/logs/ldd.log; then exit 1; fi
+if [[ "$editor" == ON ]]; then
 QT_QPA_PLATFORM=offscreen build/bin/vcmieditor --help > out/logs/editor-help.log 2>&1
 ldd build/bin/vcmieditor | tee out/logs/editor-ldd.log
 if grep -q "not found" out/logs/editor-ldd.log; then exit 1; fi
+fi
 # Include compiled libraries, not temporary objects or original Heroes III assets.
 python3 scripts/package_update.py
