@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       upstream_sha:
-        description: Exact VCMI commit SHA (empty uses develop)
+        description: Exact VCMI commit SHA (optional manual override)
         type: string
         required: false
         default: ''
@@ -83,7 +83,7 @@ jobs:
           set -o pipefail
           docker run --rm --network none --platform linux/amd64 \
             -e UPSTREAM_SHA -e BUILD_EDITOR -v "$PWD:/work:ro" -w /work debian:13 \
-            bash scripts/test_offline_runtime.sh 2>&1 | tee out/logs/offline-runtime.log
+            bash scripts/test_offline_runtime.sh 2>&1 | sudo tee out/logs/offline-runtime.log
       - name: Upload build logs (also on failure)
         if: always()
         uses: actions/upload-artifact@v4
