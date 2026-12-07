@@ -17,7 +17,7 @@ export QT_PLUGIN_PATH="$tmp/prefix/usr/lib/x86_64-linux-gnu/qt6/plugins"
 export QT_QPA_PLATFORM=offscreen
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/home/runtime" LC_ALL=C.UTF-8
 mkdir -m 700 "$XDG_RUNTIME_DIR"
-targets=(vcmiserver)
+targets=(vcmiserver generic_driver)
 if [[ "${BUILD_EDITOR:-false}" == true ]]; then
     targets+=(vcmieditor "$QT_PLUGIN_PATH/platforms/libqoffscreen.so")
 else
