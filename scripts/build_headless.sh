@@ -75,6 +75,14 @@ cmake -S upstream -B build -G Ninja \
  -DENABLE_MMAI=OFF -DENABLE_NULLKILLER2_AI=OFF -DENABLE_BATTLE_AI=ON \
  -DENABLE_PCH=ON -DCOPY_CONFIG_ON_BUILD=ON 2>&1 | tee out/logs/configure.log
 cmake --build build --target "${targets[@]}" -j 2 2>&1 | tee out/logs/build.log
+# Compile the external tester against the exported native BattleAI factory.
+# Do not link duplicate internal BattleAI implementation objects.
+c++ -std=c++20 -O0 -DNDEBUG -I /work/upstream -I /work/upstream/lib \
+  -I /work/upstream/include -c /work/testing/generic_driver.cpp -o /tmp/generic_driver.o
+c++ -rdynamic -o build/bin/generic_driver /tmp/generic_driver.o \
+  -Wl,--start-group build/bin/libvcmiservercommon.a -L build/bin -lvcmi \
+  -lboost_filesystem -lboost_program_options -lboost_iostreams -lboost_date_time \
+  -lminizip -lfmt -ltbb -lz -Wl,--end-group -pthread -Wl,-rpath,'$ORIGIN'
 export LD_LIBRARY_PATH=/work/build/bin
 build/bin/vcmiserver --version 2>&1 | tee out/logs/version.log
 build/bin/vcmiserver --help > out/logs/help.log 2>&1
