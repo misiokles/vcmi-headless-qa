@@ -17,7 +17,13 @@ export QT_PLUGIN_PATH="$tmp/prefix/usr/lib/x86_64-linux-gnu/qt6/plugins"
 export QT_QPA_PLATFORM=offscreen
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/home/runtime" LC_ALL=C.UTF-8
 mkdir -m 700 "$XDG_RUNTIME_DIR"
-for f in vcmiserver vcmieditor "$QT_PLUGIN_PATH/platforms/libqoffscreen.so"; do
+targets=(vcmiserver)
+if [[ "${BUILD_EDITOR:-false}" == true ]]; then
+    targets+=(vcmieditor "$QT_PLUGIN_PATH/platforms/libqoffscreen.so")
+else
+    [[ ! -e vcmieditor ]] || { echo "Unexpected editor in server-only runtime" >&2; exit 1; }
+fi
+for f in "${targets[@]}"; do
     [[ -f "$f" ]]
     echo "Checking $f"
     ldd "$f" | tee "$tmp/ldd.txt"
@@ -30,7 +36,10 @@ done
 grep -Fq "${UPSTREAM_SHA:0:7}" "$tmp/version.txt"
 ./vcmiserver --help > "$tmp/server-help.txt"
 grep -q -- '--dummy-run' "$tmp/server-help.txt"
-./vcmieditor --help > "$tmp/editor-help.txt"
-grep -q -- '--generate' "$tmp/editor-help.txt"
-echo "PASS: clean Debian 13 offline extraction, dependency closure, server version/help, editor offscreen help."
+if [[ "${BUILD_EDITOR:-false}" == true ]]; then
+    ./vcmieditor --help > "$tmp/editor-help.txt"
+    grep -q -- '--generate' "$tmp/editor-help.txt"
+    echo "PASS: editor offscreen help."
+fi
+echo "PASS: clean Debian 13 offline extraction, dependency closure, server version/help."
 echo "Game-data initialization, battles, RMG: NOT RUN (private data not present)."
