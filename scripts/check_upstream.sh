@@ -14,7 +14,8 @@ else
 fi
 printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
 build=true
-if [[ "$last" == "$sha" ]]; then build=false
+if [[ "${FORCE_BUILD:-false}" == true ]]; then build=true
+elif [[ "$last" == "$sha" ]]; then build=false
 elif [[ -n "$last" ]]; then
     tmp=$(mktemp -d)
     git -C "$tmp" init -q
