@@ -43,7 +43,8 @@ jobs:
           set -euo pipefail
           python3 scripts/resolve_engine_pin.py --self-test
           if [[ "$GITHUB_REF_NAME" == main && -z "$REQUESTED_UPSTREAM_SHA" ]]; then
-            export REQUESTED_UPSTREAM_SHA=$(python3 scripts/resolve_engine_pin.py)
+            REQUESTED_UPSTREAM_SHA=$(python3 scripts/resolve_engine_pin.py)
+            export REQUESTED_UPSTREAM_SHA
           fi
           bash scripts/check_upstream.sh
   build:
@@ -106,7 +107,7 @@ jobs:
         run: |
           cd release
           sha256sum -c SHA256SUMS.txt
-          gh release create "headless-$SHA" --target "$GITHUB_SHA" --latest \
+          gh release create "headless-v2-$SHA" --target "$GITHUB_SHA" --latest \
             --title "VCMI headless ${SHA:0:12} (build smoke only)" \
-            --notes "Upstream commit: $SHA. Debian 13 amd64. Build, version and help passed; game data, full battle and mod QA NOT RUN. Merge with your local private base archive using the starter script." \
+            --notes "Upstream commit: $SHA. Debian 13 amd64. Build, native tester link, offline runtime dependencies, version and help passed; game data, full battle and mod QA NOT RUN. Merge with your local private base archive using the starter script." \
             ./*
