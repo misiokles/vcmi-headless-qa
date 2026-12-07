@@ -2,6 +2,11 @@ name: VCMI headless QA
 on:
   workflow_dispatch:
     inputs:
+      upstream_sha:
+        description: Exact VCMI commit SHA (empty uses develop)
+        type: string
+        required: false
+        default: ''
       force_build:
         description: Force rebuild without upstream changes
         type: boolean
@@ -11,7 +16,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: vcmi-headless-weekly
+  group: vcmi-headless-weekly-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -27,7 +32,8 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          FORCE_BUILD: ${{ inputs.force_build || github.ref != 'refs/heads/main' }}
+          FORCE_BUILD: ${{ (inputs.force_build || github.ref != 'refs/heads/main' || inputs.upstream_sha != '') && 'true' || 'false' }}
+          REQUESTED_UPSTREAM_SHA: ${{ inputs.upstream_sha || '' }}
         run: bash scripts/check_upstream.sh
   build:
     needs: plan
@@ -61,7 +67,7 @@ jobs:
           retention-days: 14
   publish:
     needs: [plan, build]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.upstream_sha == ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
