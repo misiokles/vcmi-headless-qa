@@ -10,7 +10,9 @@ mapfile -t deps < scripts/dependencies.txt
 apt-get install -y --no-install-recommends ca-certificates git build-essential cmake ninja-build pkg-config python3 zip unzip patch "${deps[@]}"
 # Keep the same package inventory as the original offline environment, with current installed versions.
 mapfile -t offline < scripts/offline-packages.txt
-apt-get install -y --no-install-recommends "${offline[@]}"
+apt-get install -y --no-install-recommends "${offline[@]}" qt6-base-dev
+# Include newly installed Qt dependencies in the offline package inventory.
+mapfile -t offline < <(printf "%s\n" "${offline[@]}" $(dpkg-query -W -f='${binary:Package}\n' | grep -E "^(libqt6|qt6-)" ) | sort -u)
 mkdir -p /work/out/debs/packages
 cd /work/out/debs/packages
 for name in "${offline[@]}"; do
@@ -45,15 +47,18 @@ for p in /work/patches/*.patch; do
 done
 cmake -S upstream -B build -G Ninja \
  -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE='-O0 -DNDEBUG' \
- -DENABLE_CLIENT=OFF -DENABLE_SERVER=ON -DENABLE_EDITOR=OFF \
+ -DENABLE_CLIENT=OFF -DENABLE_SERVER=ON -DENABLE_EDITOR=ON -DENABLE_TEMPLATE_EDITOR=OFF -DENABLE_TRANSLATIONS=OFF \
  -DENABLE_LAUNCHER=OFF -DENABLE_LOBBY=OFF -DENABLE_TEST=OFF \
  -DENABLE_MMAI=OFF -DENABLE_NULLKILLER2_AI=OFF -DENABLE_BATTLE_AI=ON \
  -DENABLE_PCH=ON -DCOPY_CONFIG_ON_BUILD=ON 2>&1 | tee out/logs/configure.log
-cmake --build build --target vcmiserver -j 2 2>&1 | tee out/logs/build.log
+cmake --build build --target vcmiserver vcmieditor -j 2 2>&1 | tee out/logs/build.log
 export LD_LIBRARY_PATH=/work/build/bin
 build/bin/vcmiserver --version 2>&1 | tee out/logs/version.log
 build/bin/vcmiserver --help > out/logs/help.log 2>&1
 ldd build/bin/vcmiserver | tee out/logs/ldd.log
 if grep -q 'not found' out/logs/ldd.log; then exit 1; fi
+QT_QPA_PLATFORM=offscreen build/bin/vcmieditor --help > out/logs/editor-help.log 2>&1
+ldd build/bin/vcmieditor | tee out/logs/editor-ldd.log
+if grep -q "not found" out/logs/editor-ldd.log; then exit 1; fi
 # Include compiled libraries, not temporary objects or original Heroes III assets.
 python3 scripts/package_update.py
