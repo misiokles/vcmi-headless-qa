@@ -17,8 +17,14 @@ if [[ "${FORCE_BUILD:-false}" != true ]]; then
     trap 'rm -f "$last_json" "$last_json.err"' EXIT
     if gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$last_json" 2> "$last_json.err"; then
         last=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' < "$last_json")
-        [[ "$last" =~ ^headless-[0-9a-f]{40}$ ]] || { echo "Unexpected latest release: $last"; exit 1; }
-        last=${last#headless-}
+        if [[ "$last" =~ ^headless-v2-[0-9a-f]{40}$ ]]; then
+            last=${last#headless-v2-}
+        elif [[ "$last" =~ ^headless-[0-9a-f]{40}$ ]]; then
+            echo "Legacy release: rebuilding with native tester and offline checks" >&2
+            last=""
+        else
+            echo "Unexpected latest release: $last" >&2; exit 1
+        fi
     elif ! grep -q 'HTTP 404' "$last_json.err"; then
         cat "$last_json.err" >&2
         exit 1
