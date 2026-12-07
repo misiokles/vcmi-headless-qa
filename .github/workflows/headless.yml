@@ -1,6 +1,11 @@
 name: VCMI headless QA
 on:
   workflow_dispatch:
+    inputs:
+      force_build:
+        description: Force rebuild without upstream changes
+        type: boolean
+        default: false
   schedule:
     - cron: '17 8 * * 1' # Monday 08:17 UTC (09:17 CET / 10:17 CEST)
 permissions:
@@ -22,6 +27,7 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          FORCE_BUILD: ${{ inputs.force_build || github.ref != 'refs/heads/main' }}
         run: bash scripts/check_upstream.sh
   build:
     needs: plan
@@ -55,6 +61,7 @@ jobs:
           retention-days: 14
   publish:
     needs: [plan, build]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
