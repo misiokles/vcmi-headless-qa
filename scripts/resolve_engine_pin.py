@@ -35,19 +35,33 @@ def resolve(now, get=get_json):
         if not (run["head_branch"] == "main" and run["event"] == "schedule"
                 and run["status"] == "completed" and run["conclusion"] == "success"):
             continue
-        run_id = int(run["id"])
-        jobs = get(f"/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
-        pins = []
-        for job in jobs:
-            match = PIN.fullmatch(job["name"])
-            if (match and job["status"] == "completed"
-                    and job["conclusion"] == "success"
-                    and job["run_id"] == run_id):
-                pins.append(match.group(1))
-        if len(pins) != 1:
-            raise RuntimeError(f"Audit {run_id} has no unique verified engine pin")
-        return pins[0], run_id
+        return read_pin(run, get)
     raise RuntimeError("No successful scheduled main audit for this UTC week; refusing unpinned build")
+
+
+def read_pin(run, get):
+    run_id = int(run["id"])
+    jobs = get(f"/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
+    pins = []
+    for job in jobs:
+        match = PIN.fullmatch(job["name"])
+        if (match and job["status"] == "completed"
+                and job["conclusion"] == "success"
+                and job["run_id"] == run_id):
+            pins.append(match.group(1))
+    if len(pins) != 1:
+        raise RuntimeError(f"Audit {run_id} has no unique verified engine pin")
+    return pins[0], run_id
+
+
+def resolve_explicit(run_id, get=get_json):
+    run = get(f"/actions/runs/{run_id}")
+    if not (run["id"] == run_id
+            and run["path"].split("@", 1)[0] == ".github/workflows/vcmi-mods-full.yml"
+            and run["head_branch"] in ("main", "qa-infra-2")
+            and run["status"] == "completed" and run["conclusion"] == "success"):
+        raise RuntimeError(f"Run {run_id} is not a successful audit")
+    return read_pin(run, get)
 
 
 def self_test():
@@ -80,17 +94,28 @@ def self_test():
             pass
         else:
             raise AssertionError("Invalid or stale audit pin accepted")
-    print("PASS: verified weekly pin, stale/failed/manual/experimental audits rejected, ambiguous pins rejected")
+    explicit = dict(base, path=".github/workflows/vcmi-mods-full.yml", head_branch="qa-infra-2", event="workflow_dispatch")
+    assert resolve_explicit(42, lambda path: {"jobs": [job]} if "/jobs?" in path else explicit) == (sha, 42)
+    for invalid in [dict(explicit, path=".github/workflows/other.yml"), dict(explicit, conclusion="failure"), dict(explicit, head_branch="unknown")]:
+        try:
+            resolve_explicit(42, lambda path: invalid)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Invalid explicit audit accepted")
+    print("PASS: weekly and explicit audit pin validation; stale, failed, unrelated and ambiguous pins rejected")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--audit-run", type=int)
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return
-    sha, run_id = resolve(datetime.now(timezone.utc))
+    sha, run_id = (resolve_explicit(args.audit_run) if args.audit_run is not None
+                   else resolve(datetime.now(timezone.utc)))
     print(f"Using public audit run {run_id}", file=sys.stderr)
     print(sha)
 
