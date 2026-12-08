@@ -99,24 +99,43 @@ for lib in SDL3 SDL3_image SDL3_mixer SDL3_ttf; do
 done
 ! grep -E 'libSDL2[-_.]' "$out/logs/client-ldd.log"
 # Map linked system libraries to packages; local libraries are already bundled.
+# dpkg-query -S also prints diversion notices. Accept only real package owners
+# whose path exactly matches the query, including multiarch package names.
+package_owners() {
+  local p="$1"
+  (dpkg-query -S "$p" 2>/dev/null || true) | awk -v path="$p" '
+    {
+      i = index($0, ": /")
+      if (!i || substr($0, i+2) != path) next
+      n = split(substr($0, 1, i-1), owners, /, */)
+      for (j=1; j<=n; j++)
+        if (owners[j] ~ /^[a-z0-9][a-z0-9+.-]+(:[a-z0-9][a-z0-9-]*)?$/)
+          print owners[j]
+    }'
+}
 {
   printf '%s\n' xvfb xauth libgl1-mesa-dri
   awk '/=> \// {print $3} /^[[:space:]]*\/[^ ]+ \(0x/ {print $1}' "$out/logs/ldd-all.log" | sort -u |
   while IFS= read -r p; do
     case "$p" in "$stage"/*) continue;; esac
-    line="$(dpkg-query -S "$p" 2>/dev/null | head -n1 || true)"
+    line="$(package_owners "$p")"
     if [[ -z "$line" ]]; then
       case "$p" in
         /lib/*|/lib64/*) alternate="/usr$p";;
         /usr/lib/*|/usr/lib64/*) alternate="${p#/usr}";;
         *) alternate="$(readlink -f "$p")";;
       esac
-      line="$(dpkg-query -S "$alternate" 2>/dev/null | head -n1 || true)"
+      line="$(package_owners "$alternate")"
     fi
     [[ -n "$line" ]] || { echo "Unmapped system library: $p" >&2; exit 1; }
-    printf '%s\n' "${line%%: /*}"
+    printf '%s\n' "$line"
   done
 } | sort -u > "$out/runtime-packages.txt"
+# Fail early if any emitted entry is not an installed binary package.
+while IFS= read -r pkg; do
+  [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]+(:[a-z0-9][a-z0-9-]*)?$ ]]
+  [[ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg")" == installed ]]
+done < "$out/runtime-packages.txt"
 cp "$out/runtime-packages.txt" "$out/bundle/"
 dpkg-query -W -f='${binary:Package}\t${Version}\n' > "$out/bundle/BUILD_DEBIAN_PACKAGES.tsv"
 git -C /work/upstream-sdl3 archive --format=tar.gz --prefix=vcmi-develop/ -o "$out/bundle/source.tar.gz" HEAD
