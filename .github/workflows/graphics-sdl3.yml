@@ -1,0 +1,196 @@
+name: VCMI SDL3 graphics QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_sha:
+        description: Exact VCMI commit (empty = latest published headless build)
+        required: false
+        default: '964577d2965ee50ed26e06db5bb209c670377d3d'
+        type: string
+  workflow_run:
+    workflows: ['VCMI headless QA']
+    types: [completed]
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/graphics-sdl3.yml'
+      - 'scripts/build_graphics_sdl3.sh'
+      - 'scripts/sdl3-smoke.c'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/graphics-sdl3.yml'
+      - 'scripts/build_graphics_sdl3.sh'
+      - 'scripts/sdl3-smoke.c'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vcmi-graphics-sdl3-${{ github.event_name == 'pull_request' && github.ref || 'published' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - name: Select exact headless revision
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REQUESTED_SHA: ${{ inputs.upstream_sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$EVENT" == pull_request ]]; then
+            sha=964577d2965ee50ed26e06db5bb209c670377d3d
+          elif [[ -n "$REQUESTED_SHA" ]]; then
+            sha="$REQUESTED_SHA"
+          else
+            tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+            [[ "$tag" =~ ^headless-[0-9a-f]{40}$ ]]
+            sha="${tag#headless-}"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GH_REPO/releases/tags/headless-$sha" --jq '.tag_name' | grep -Fx "headless-$sha"
+          build=true
+          if [[ "$EVENT" != pull_request && "$EVENT" != workflow_dispatch ]]; then
+            if gh api "repos/$GH_REPO/releases/tags/sdl3-$sha" > release.json 2> release.err; then
+              jq -e '(.draft == false) and ([.assets[].name] | index("SHA256SUMS.txt") != null and index("VCMI_SDL3_Runtime.tar.gz") != null)' release.json >/dev/null
+              build=false
+            elif ! grep -q 'HTTP 404' release.err; then
+              cat release.err >&2; exit 1
+            fi
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build exact upstream with SDL3
+        env:
+          UPSTREAM_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          docker pull debian:13
+          docker run --rm --platform linux/amd64 -e UPSTREAM_SHA \
+            -v "$PWD:/work" -w /work debian:13 bash scripts/build_graphics_sdl3.sh
+      - name: Collect runtime packages from clean Debian 13
+        run: |
+          docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work debian:13 bash -euxo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            mapfile -t packages < out-sdl3/runtime-packages.txt
+            mkdir -p out-sdl3/bundle/debs
+            apt-get -y --no-install-recommends --download-only install "${packages[@]}"
+            find /var/cache/apt/archives -maxdepth 1 -name "*.deb" -exec cp {} out-sdl3/bundle/debs/ \;
+            test -n "$(find out-sdl3/bundle/debs -name "*.deb" -print -quit)"
+            cd out-sdl3/bundle
+            sha256sum debs/*.deb > DEBS_SHA256SUMS.txt
+          '
+      - name: Verify offline package in fresh container
+        run: |
+          set -o pipefail
+          docker run --rm --network none --platform linux/amd64 -v "$PWD:/work" -w /work debian:13 bash -euxo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            cd out-sdl3/bundle
+            sha256sum -c DEBS_SHA256SUMS.txt
+            apt-get -y --no-download --no-install-recommends install "$PWD"/debs/*.deb
+            dpkg --audit
+            export LD_LIBRARY_PATH="$PWD/runtime"
+            export HOME=/tmp/qa-home XDG_DATA_HOME=/tmp/qa-home/data XDG_CONFIG_HOME=/tmp/qa-home/config XDG_CACHE_HOME=/tmp/qa-home/cache
+            mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+            cd runtime
+            for exe in vcmiclient vcmiserver sdl3-smoke; do
+              ldd "./$exe" | tee /tmp/ldd.log
+              ! grep -q "not found" /tmp/ldd.log
+            done
+            for lib in SDL3 SDL3_image SDL3_mixer SDL3_ttf; do
+              ldd ./vcmiclient | grep -F "lib$lib.so."
+            done
+            ./vcmiclient --version
+            ./vcmiclient --help >/dev/null
+            ./vcmiserver --version
+            ./vcmiserver --help >/dev/null
+            SDL_VIDEO_DRIVER=x11 xvfb-run -a ./sdl3-smoke ./qa-smoke.png
+          ' 2>&1 | tee out-sdl3/logs/offline-smoke.log
+      - name: Package verified companion
+        env:
+          UPSTREAM_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -Eeuo pipefail
+          sudo chown -R "$(id -u):$(id -g)" out-sdl3
+          cp out-sdl3/logs/offline-smoke.log out-sdl3/bundle/
+          python3 - <<'PY'
+          import json, os, pathlib
+          p=pathlib.Path("out-sdl3/bundle")
+          status=json.loads((p/"STATUS_BUILD.json").read_text())
+          assert status["source_commit"] == os.environ["UPSTREAM_SHA"]
+          status["offline_smoke"]="PASS"
+          status["sdl3_synthetic_window_texture_png_ttf"]="PASS"
+          (p/"STATUS_BUILD.json").write_text(json.dumps(status, indent=2)+"\n")
+          PY
+          mkdir -p out-sdl3/release
+          tar -czf out-sdl3/release/VCMI_SDL3_Runtime.tar.gz -C out-sdl3/bundle .
+          cp out-sdl3/bundle/STATUS_BUILD.json out-sdl3/release/
+          cd out-sdl3/release
+          sha256sum VCMI_SDL3_Runtime.tar.gz STATUS_BUILD.json > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdl3-build-logs-${{ github.run_id }}
+          path: out-sdl3/logs/
+          retention-days: 14
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdl3-runtime-${{ needs.plan.outputs.sha }}
+          path: out-sdl3/release/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, build]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdl3-runtime-${{ needs.plan.outputs.sha }}
+          path: release
+      - name: Publish companion without replacing latest headless release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -Eeuo pipefail
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          if gh api "repos/$GH_REPO/releases/tags/sdl3-$SHA" >/dev/null 2>err; then
+            echo "SDL3 release already exists; new verified artifact remains available."
+            exit 0
+          elif ! grep -q 'HTTP 404' err; then
+            cat err >&2; exit 1
+          fi
+          gh release create "sdl3-$SHA" --target "$GITHUB_SHA" --latest=false \
+            --title "VCMI SDL3 ${SHA:0:12} (build/offline smoke only)" \
+            --notes "Exact upstream commit: $SHA. Debian 13 amd64. Native SDL3, offline version/help and synthetic window/texture/PNG/TTF smoke passed. Full VCMI renderer, gameplay and mod regression NOT RUN. Use a separate directory; do not overwrite the patched headless runtime." \
+            VCMI_SDL3_Runtime.tar.gz STATUS_BUILD.json SHA256SUMS.txt
