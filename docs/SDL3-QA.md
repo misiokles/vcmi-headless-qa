@@ -38,9 +38,16 @@ Check SHA256SUMS.txt from the release before extraction:
     export LD_LIBRARY_PATH="$PWD"
     ./vcmiclient --version
     ldd ./vcmiclient
-    SDL_VIDEO_DRIVER=x11 xvfb-run -a ./sdl3-smoke ./qa-smoke.png
+    SDL_VIDEO_DRIVER=x11 LIBGL_ALWAYS_SOFTWARE=1 timeout -k 5s 90s xvfb-run -a -e /dev/stderr ./sdl3-smoke ./qa-smoke.png
 
+The build job uploads an unverified sdl3-candidate-SHA archive before verification.
+It is recoverable even if the verify job fails; its offline_smoke remains PENDING.
+Only a successful separate verify job creates the verified runtime artifact.
 The offline verification runs in a fresh Debian 13 container with network disabled.
+The X11 smoke must pass within 90 seconds; offscreen is a separate diagnostic
+with a 60-second timeout and never substitutes for the mandatory X11 result.
+The probe logs individual SDL calls and cleanup. Transitive SDL2 system audio
+libraries are recorded; a direct SDL2 dependency in bundled ELF files is rejected.
 The bundle includes a flat local APT index (Packages), verified alongside the DEBs.
 Only the local file source is enabled for these commands; APT resolves dependencies
 without accessing network repositories. Use an extraction path without whitespace.

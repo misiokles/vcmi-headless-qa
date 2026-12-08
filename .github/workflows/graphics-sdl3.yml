@@ -106,7 +106,49 @@ jobs:
             done > Packages
             sha256sum Packages >> DEBS_SHA256SUMS.txt
           '
+      - name: Archive unverified runtime before graphics tests
+        run: |
+          set -Eeuo pipefail
+          sudo chown -R "$(id -u):$(id -g)" out-sdl3
+          mkdir -p candidate
+          tar -czf candidate/VCMI_SDL3_Candidate.tar.gz -C out-sdl3/bundle .
+          cp out-sdl3/bundle/STATUS_BUILD.json candidate/
+          cd candidate
+          sha256sum VCMI_SDL3_Candidate.tar.gz STATUS_BUILD.json > SHA256SUMS.txt
+      - name: Upload recoverable candidate (not verified)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdl3-candidate-${{ needs.plan.outputs.sha }}
+          path: candidate/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdl3-build-logs-${{ github.run_id }}
+          path: out-sdl3/logs/
+          retention-days: 14
+          if-no-files-found: warn
+
+  verify:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdl3-candidate-${{ needs.plan.outputs.sha }}
+          path: candidate
+      - name: Restore candidate
+        run: |
+          set -Eeuo pipefail
+          (cd candidate && sha256sum -c SHA256SUMS.txt)
+          mkdir -p out-sdl3/bundle out-sdl3/logs
+          tar -xzf candidate/VCMI_SDL3_Candidate.tar.gz -C out-sdl3/bundle
+          docker pull debian:13
       - name: Verify offline package in fresh container
+        timeout-minutes: 15
         run: |
           set -o pipefail
           docker run --rm --network none --platform linux/amd64 -v "$PWD:/work" -w /work debian:13 bash -euxo pipefail -c '
@@ -119,23 +161,34 @@ jobs:
             mapfile -t packages < runtime-packages.txt
             apt-get "${apt_opts[@]}" -y --no-install-recommends install "${packages[@]}"
             apt-get "${apt_opts[@]}" check
-            dpkg --audit
+            dpkg --audit | tee /tmp/dpkg-audit.log
+            test ! -s /tmp/dpkg-audit.log
             export LD_LIBRARY_PATH="$PWD/runtime"
             export HOME=/tmp/qa-home XDG_DATA_HOME=/tmp/qa-home/data XDG_CONFIG_HOME=/tmp/qa-home/config XDG_CACHE_HOME=/tmp/qa-home/cache
             mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
             cd runtime
             for exe in vcmiclient vcmiserver sdl3-smoke; do
               ldd "./$exe" | tee /tmp/ldd.log
-              ! grep -q "not found" /tmp/ldd.log
+              if grep -q "not found" /tmp/ldd.log; then exit 1; fi
             done
             for lib in SDL3 SDL3_image SDL3_mixer SDL3_ttf; do
               ldd ./vcmiclient | grep -F "lib$lib.so."
             done
-            ./vcmiclient --version
-            ./vcmiclient --help >/dev/null
-            ./vcmiserver --version
-            ./vcmiserver --help >/dev/null
-            SDL_VIDEO_DRIVER=x11 xvfb-run -a ./sdl3-smoke ./qa-smoke.png
+            timeout -k 5s 30s ./vcmiclient --version
+            timeout -k 5s 30s ./vcmiclient --help >/dev/null
+            timeout -k 5s 30s ./vcmiserver --version
+            timeout -k 5s 30s ./vcmiserver --help >/dev/null
+            echo "OFFLINE INSTALL AND CLI PASS"
+            export LIBGL_ALWAYS_SOFTWARE=1
+            export XDG_RUNTIME_DIR=/tmp/qa-xdg-runtime
+            install -d -m 700 "$XDG_RUNTIME_DIR"
+            offscreen_rc=0
+            SDL_VIDEO_DRIVER=offscreen timeout -k 5s 60s ./sdl3-smoke ./qa-smoke.png || offscreen_rc=$?
+            echo "Offscreen diagnostic exit=$offscreen_rc"
+            x11_rc=0
+            SDL_VIDEO_DRIVER=x11 timeout -k 5s 90s xvfb-run -a -e /dev/stderr -s "-screen 0 640x480x24 -nolisten tcp" ./sdl3-smoke ./qa-smoke.png || x11_rc=$?
+            echo "X11 smoke exit=$x11_rc"
+            test "$x11_rc" -eq 0
           ' 2>&1 | tee out-sdl3/logs/offline-smoke.log
       - name: Package verified companion
         env:
@@ -159,11 +212,11 @@ jobs:
           cd out-sdl3/release
           sha256sum VCMI_SDL3_Runtime.tar.gz STATUS_BUILD.json > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
-      - name: Upload diagnostics
+      - name: Upload offline diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sdl3-build-logs-${{ github.run_id }}
+          name: sdl3-offline-logs-${{ github.run_id }}
           path: out-sdl3/logs/
           retention-days: 14
           if-no-files-found: warn
@@ -175,8 +228,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [plan, build]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.result == 'success'
+    needs: [plan, verify]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.verify.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

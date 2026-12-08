@@ -92,12 +92,24 @@ while IFS= read -r -d '' p; do
     ldd "$p" >> "$out/logs/ldd-all.log" 2>&1
   fi
 done < <(find "$stage" -type f -print0)
-! grep -q 'not found' "$out/logs/ldd-all.log"
+if grep -q 'not found' "$out/logs/ldd-all.log"; then exit 1; fi
 ldd "$stage/vcmiclient" > "$out/logs/client-ldd.log"
 for lib in SDL3 SDL3_image SDL3_mixer SDL3_ttf; do
   grep -F "lib$lib.so." "$out/logs/client-ldd.log"
 done
-! grep -E 'libSDL2[-_.]' "$out/logs/client-ldd.log"
+# Record direct ELF dependencies; transitive system audio SDL2 is allowed.
+: > "$out/logs/direct-needed.log"
+while IFS= read -r -d '' p; do
+  if file -b "$p" | grep -q '^ELF'; then
+    printf '\nFILE %s\n' "$p" >> "$out/logs/direct-needed.log"
+    readelf -d "$p" >> "$out/logs/direct-needed.log"
+  fi
+done < <(find "$stage" -type f -print0)
+if grep -E 'NEEDED.*\[libSDL2[-_.]' "$out/logs/direct-needed.log"; then
+  echo "Unexpected direct SDL2 dependency in bundled ELF" >&2
+  exit 1
+fi
+grep -E 'libSDL2[-_.]' "$out/logs/client-ldd.log" || true
 # Map linked system libraries to packages; local libraries are already bundled.
 # dpkg-query -S also prints diversion notices. Accept only real package owners
 # whose path exactly matches the query, including multiarch package names.
@@ -139,7 +151,7 @@ done < "$out/runtime-packages.txt"
 cp "$out/runtime-packages.txt" "$out/bundle/"
 dpkg-query -W -f='${binary:Package}\t${Version}\n' > "$out/bundle/BUILD_DEBIAN_PACKAGES.tsv"
 git -C /work/upstream-sdl3 archive --format=tar.gz --prefix=vcmi-develop/ -o "$out/bundle/source.tar.gz" HEAD
-(cd "$stage"; SDL_VIDEO_DRIVER=x11 xvfb-run -a ./sdl3-smoke ./qa-smoke.png) | tee "$out/logs/sdl3-smoke.log"
+# Graphics smoke is intentionally deferred to the isolated verify job.
 python3 - <<'PY'
 import json, os, pathlib
 p=pathlib.Path("/work/out-sdl3/bundle")
