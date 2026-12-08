@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 mapfile -t deps < scripts/dependencies.txt
 apt-get install -y --no-install-recommends ca-certificates git build-essential cmake ninja-build pkg-config python3 file binutils \
-  "${deps[@]}" libsquish-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
+  "${deps[@]}" libsquish-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
   libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libasound2-dev libpulse-dev libudev-dev \
   libpng-dev libjpeg-dev libtiff-dev libwebp-dev libfreetype-dev libharfbuzz-dev \
   libogg-dev libvorbis-dev libflac-dev libmpg123-dev libopus-dev libopusfile-dev libxmp-dev libfluidsynth-dev libwavpack-dev libgme-dev \
