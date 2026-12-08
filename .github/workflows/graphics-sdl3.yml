@@ -100,6 +100,11 @@ jobs:
             test -n "$(find out-sdl3/bundle/debs -name "*.deb" -print -quit)"
             cd out-sdl3/bundle
             sha256sum debs/*.deb > DEBS_SHA256SUMS.txt
+            for deb in debs/*.deb; do
+              dpkg-deb -f "$deb"
+              printf "Filename: %s\nSize: %s\nSHA256: %s\n\n" "$deb" "$(stat -c %s "$deb")" "$(sha256sum "$deb" | cut -d " " -f 1)"
+            done > Packages
+            sha256sum Packages >> DEBS_SHA256SUMS.txt
           '
       - name: Verify offline package in fresh container
         run: |
@@ -108,7 +113,12 @@ jobs:
             export DEBIAN_FRONTEND=noninteractive
             cd out-sdl3/bundle
             sha256sum -c DEBS_SHA256SUMS.txt
-            apt-get -y --no-download --no-install-recommends install "$PWD"/debs/*.deb
+            printf "deb [trusted=yes] file:%s ./\n" "$PWD" > /tmp/sdl3-offline.list
+            apt_opts=(-o Dir::Etc::sourcelist=/tmp/sdl3-offline.list -o Dir::Etc::sourceparts=- -o Acquire::Languages=none)
+            apt-get "${apt_opts[@]}" update
+            mapfile -t packages < runtime-packages.txt
+            apt-get "${apt_opts[@]}" -y --no-install-recommends install "${packages[@]}"
+            apt-get "${apt_opts[@]}" check
             dpkg --audit
             export LD_LIBRARY_PATH="$PWD/runtime"
             export HOME=/tmp/qa-home XDG_DATA_HOME=/tmp/qa-home/data XDG_CONFIG_HOME=/tmp/qa-home/config XDG_CACHE_HOME=/tmp/qa-home/cache
