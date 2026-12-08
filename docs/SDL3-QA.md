@@ -27,7 +27,13 @@ Check SHA256SUMS.txt from the release before extraction:
     tar -xzf VCMI_SDL3_Runtime.tar.gz -C graphics-sdl3
     cd graphics-sdl3
     sha256sum -c DEBS_SHA256SUMS.txt
-    sudo apt-get -y --no-download --no-install-recommends install "$PWD"/debs/*.deb
+    printf 'deb [trusted=yes] file:%s ./\n' "$PWD" > /tmp/sdl3-offline.list
+    apt_opts=(-o Dir::Etc::sourcelist=/tmp/sdl3-offline.list -o Dir::Etc::sourceparts=- -o Acquire::Languages=none)
+    sudo apt-get "${apt_opts[@]}" update
+    mapfile -t packages < runtime-packages.txt
+    sudo apt-get "${apt_opts[@]}" -y --no-install-recommends install "${packages[@]}"
+    sudo apt-get "${apt_opts[@]}" check
+    sudo dpkg --audit
     cd runtime
     export LD_LIBRARY_PATH="$PWD"
     ./vcmiclient --version
@@ -35,6 +41,10 @@ Check SHA256SUMS.txt from the release before extraction:
     SDL_VIDEO_DRIVER=x11 xvfb-run -a ./sdl3-smoke ./qa-smoke.png
 
 The offline verification runs in a fresh Debian 13 container with network disabled.
+The bundle includes a flat local APT index (Packages), verified alongside the DEBs.
+Only the local file source is enabled for these commands; APT resolves dependencies
+without accessing network repositories. Use an extraction path without whitespace.
+The trusted local source is used only after checking the release and package hashes.
 The runtime is unstripped; SDL3 headers are supplied in sdk/include for adapting
 the native probes. The sdk/pkgconfig files retain their original /opt build prefix;
 adjust the prefix for a relocated SDK. A compiler is not included in the offline
