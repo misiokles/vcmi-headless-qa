@@ -60,6 +60,7 @@ struct ClientBridge final: IClient {
  std::optional<BattleAction> makeSurrenderRetreatDecision(PlayerColor,const BattleID &,const BattleStateInfoForRetreat &) override {return std::nullopt;}
 };
 struct Server : IGameServer {
+bool canSaveGame() const override { return false; }
  std::shared_ptr<CGameState> gs; EServerState state=EServerState::GAMEPLAY;
  int actions=0,results=0,rounds=0,accepted=0,applied=0,catapult=0; std::map<int,int> casts; BattleSide winner=BattleSide::NONE; std::vector<std::string> logs; std::optional<BattleAction> current; std::vector<BattleAction> completed;
  void setState(EServerState s) override {state=s;} EServerState getState() const override {return state;}
