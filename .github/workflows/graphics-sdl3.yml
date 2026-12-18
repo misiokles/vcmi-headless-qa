@@ -6,7 +6,7 @@ on:
       upstream_sha:
         description: Exact VCMI commit (empty = latest published headless build)
         required: false
-        default: '964577d2965ee50ed26e06db5bb209c670377d3d'
+        default: ''
         type: string
   workflow_run:
     workflows: ['VCMI headless QA']
@@ -55,11 +55,19 @@ jobs:
             sha="$REQUESTED_SHA"
           else
             tag=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
-            [[ "$tag" =~ ^headless-[0-9a-f]{40}$ ]]
-            sha="${tag#headless-}"
+            [[ "$tag" =~ ^headless-(v2-)?([0-9a-f]{40})$ ]]
+            sha="${BASH_REMATCH[2]}"
           fi
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          gh api "repos/$GH_REPO/releases/tags/headless-$sha" --jq '.tag_name' | grep -Fx "headless-$sha"
+          headless_tag="headless-v2-$sha"
+          if ! resolved=$(gh api "repos/$GH_REPO/releases/tags/$headless_tag" --jq '.tag_name' 2>headless.err); then
+            if ! grep -Fq 'HTTP 404' headless.err; then
+              cat headless.err >&2; exit 1
+            fi
+            headless_tag="headless-$sha"
+            resolved=$(gh api "repos/$GH_REPO/releases/tags/$headless_tag" --jq '.tag_name')
+          fi
+          [[ "$resolved" == "$headless_tag" ]]
           build=true
           if [[ "$EVENT" != pull_request && "$EVENT" != workflow_dispatch ]]; then
             if gh api "repos/$GH_REPO/releases/tags/sdl3-$sha" > release.json 2> release.err; then
