@@ -91,13 +91,13 @@ jobs:
           name: build-logs-${{ github.run_id }}
           path: out/logs/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         with:
           name: headless-update-${{ needs.plan.outputs.sha }}${{ inputs.build_editor && '-rmg' || '' }}
           path: out/release/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
   publish:
     needs: [plan, build]
     if: github.ref == 'refs/heads/main' && inputs.upstream_sha == '' && inputs.audit_run_id == '' && !inputs.build_editor && !inputs.force_build

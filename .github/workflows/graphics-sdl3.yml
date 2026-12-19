@@ -128,7 +128,7 @@ jobs:
         with:
           name: sdl3-candidate-${{ needs.plan.outputs.sha }}
           path: candidate/
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
       - name: Upload build diagnostics
         if: always()
@@ -136,7 +136,7 @@ jobs:
         with:
           name: sdl3-build-logs-${{ github.run_id }}
           path: out-sdl3/logs/
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: warn
 
   verify:
@@ -226,13 +226,13 @@ jobs:
         with:
           name: sdl3-offline-logs-${{ github.run_id }}
           path: out-sdl3/logs/
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: sdl3-runtime-${{ needs.plan.outputs.sha }}
           path: out-sdl3/release/
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
 
   publish:
