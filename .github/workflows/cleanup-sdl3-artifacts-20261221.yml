@@ -1,0 +1,150 @@
+name: One-time SDL3 artifact cleanup (2026-12-21)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cleanup-sdl3-artifacts-20261221.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: cleanup-sdl3-artifacts-20261221
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.repository == 'misiokles/vcmi-headless-qa' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Delete only eight verified, redundant SDL3 artefacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          
+          REPO = "misiokles/vcmi-headless-qa"
+          WORKFLOW = ".github/workflows/graphics-sdl3.yml"
+          # Frozen allowlist: exact artefact ID, name, workflow run, byte size and digest.
+          TARGETS = [
+              [17297267002,"sdl3-runtime-964577d2965ee50ed26e06db5bb209c670377d3d",50453972410,115470196,"sha256:04de43f0e1a185aaf195dd91b27744cf243aef5ec95a4316460ddaece1a32592"],
+              [17297251994,"sdl3-candidate-964577d2965ee50ed26e06db5bb209c670377d3d",50453972410,115463670,"sha256:70885b7ee711d5469330977dc915ac6e84bc254e9f3cbdc4881acdfcacde94b7"],
+              [17213722999,"sdl3-candidate-535bdef0748e482d1d2ef71d0d20f956bf995d92",50264385857,119446173,"sha256:1f67ce1ed7e220482138e5c2fcc0e4328da8fd9d39ddef1d71ec2e3824e2d75d"],
+              [17213683459,"sdl3-runtime-964577d2965ee50ed26e06db5bb209c670377d3d",50264304423,119273872,"sha256:852129da0c972739b2a913b0ece6f6f4bba0d367b5a6896bd9fa8cc44292b832"],
+              [17212799726,"sdl3-candidate-964577d2965ee50ed26e06db5bb209c670377d3d",50264304423,119258156,"sha256:a8173c3b4ad82234faaba067327dac49e26ecd5b3402aa7265dfa888afe32450"],
+              [16755372817,"sdl3-candidate-4255aa318020bb0776a98705ab006f70588fd723",49290608694,119446352,"sha256:65bc5ddc79033d4cb7babe92ae7f5d3a747f90b570c4250f8b0c21c85af71296"],
+              [16750422300,"sdl3-runtime-964577d2965ee50ed26e06db5bb209c670377d3d",49281356329,119271993,"sha256:8118efa59a88037f63df1437393792eb2f80c20b8c4b7cb906424e370e97700f"],
+              [16748918346,"sdl3-candidate-964577d2965ee50ed26e06db5bb209c670377d3d",49281356329,119253264,"sha256:67b3e846c1cbcd4a888b587a0992e83579f1d051544d076d24687ed3e1360d7f"],
+          ]
+          # Retained published runtime releases must exist and match their known digest.
+          RELEASES = [
+              ["sdl3-535bdef0748e482d1d2ef71d0d20f956bf995d92","sha256:79f2808eb36914b2fae5cade2052e92684a7582dda1c5fdd78130f46262cd47b"],
+              ["sdl3-964577d2965ee50ed26e06db5bb209c670377d3d","sha256:101485ee63c35e9f15b9f9f2f4304cb9508d20f08a31cab1db20a99fc89a65c1"],
+              ["sdl3-4255aa318020bb0776a98705ab006f70588fd723","sha256:bc97b087e62c56b1d3e5e0dc095bbba41c0030f795d618cff309b2f94d83cf33"],
+          ]
+          BASE = "/repos/" + REPO
+          
+          
+          def api(method, path, allow_missing=False):
+              request = urllib.request.Request(
+                  "https://api.github.com" + BASE + path,
+                  headers={
+                      "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      "User-Agent": "VCMI-SDL3-allowlisted-cleanup",
+                  },
+                  method=method,
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      expected = 204 if method == "DELETE" else 200
+                      if response.status != expected:
+                          raise RuntimeError(f"Unexpected HTTP {response.status}: {method} {path}")
+                      return json.load(response) if method == "GET" else True
+              except urllib.error.HTTPError as error:
+                  if error.code == 404 and allow_missing:
+                      return None
+                  raise RuntimeError(f"HTTP {error.code}: {method} {path}") from None
+          
+          
+          def cleanup(request):
+              # Preflight ALL retained releases and artefacts before any deletion.
+              for tag, digest in RELEASES:
+                  release = request("GET", "/releases/tags/" + tag)
+                  assets = {asset["name"]: asset for asset in release["assets"]}
+                  if (release["draft"] or release["tag_name"] != tag
+                          or not {"VCMI_SDL3_Runtime.tar.gz", "SHA256SUMS.txt", "STATUS_BUILD.json"} <= assets.keys()
+                          or assets["VCMI_SDL3_Runtime.tar.gz"].get("digest") != digest
+                          or assets["VCMI_SDL3_Runtime.tar.gz"].get("size", 0) <= 0):
+                      raise RuntimeError(f"Retained release missing or changed: {tag}")
+          
+              pending = []
+              skipped = []
+              checked_runs = set()
+              for artifact_id, name, run_id, size, digest in TARGETS:
+                  path = f"/actions/artifacts/{artifact_id}"
+                  artifact = request("GET", path, allow_missing=True)
+                  if artifact is None or artifact.get("expired") is True:
+                      skipped.append(artifact_id)
+                      print(f"Already absent or expired: {artifact_id}")
+                      continue
+                  if (artifact.get("id"), artifact.get("name"),
+                          (artifact.get("workflow_run") or {}).get("id"),
+                          artifact.get("size_in_bytes"), artifact.get("digest")) != (
+                          artifact_id, name, run_id, size, digest):
+                      raise RuntimeError(f"Artefact identity mismatch: {artifact_id}")
+                  if run_id not in checked_runs:
+                      run = request("GET", f"/actions/runs/{run_id}")
+                      if (run.get("id"), run.get("path"), run.get("status"), run.get("conclusion")) != (
+                              run_id, WORKFLOW, "completed", "success"):
+                          raise RuntimeError(f"Run is not the expected successful SDL3 run: {run_id}")
+                      checked_runs.add(run_id)
+                  pending.append((artifact_id, name, size))
+                  print(f"Approved: {artifact_id} {name} ({size} bytes)")
+          
+              removed = []
+              for artifact_id, name, size in pending:
+                  path = f"/actions/artifacts/{artifact_id}"
+                  if request("DELETE", path, allow_missing=True) is None:
+                      skipped.append(artifact_id)
+                      print(f"Already absent: {artifact_id}")
+                      continue
+                  removed.append((artifact_id, size))
+                  print(f"Deleted: {artifact_id} {name} ({size} bytes)")
+              return removed, skipped
+          
+          
+          def main():
+              if (os.environ.get("GITHUB_REPOSITORY") != REPO
+                      or os.environ.get("GITHUB_REF") != "refs/heads/main"
+                      or os.environ.get("GITHUB_EVENT_NAME") not in {"push", "workflow_dispatch"}):
+                  raise SystemExit("Refusing to delete artefacts outside the authorized repository/main")
+              removed, skipped = cleanup(api)
+              total_bytes = sum(size for _, size in removed)
+              summary = (
+                  f"Deleted {len(removed)} artefacts: {total_bytes:,} bytes "
+                  f"({total_bytes / 1_000_000:.2f} MB).\n"
+                  f"Already absent/expired: {len(skipped)}.\n"
+                  "Published releases, recent final runtime, logs, Headless and Adventure AI untouched.\n"
+                  "Billing storage recalculation and accrued monthly use are independent.\n"
+              )
+              print(summary)
+              if os.environ.get("GITHUB_STEP_SUMMARY"):
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+                      out.write(summary)
+          
+          
+          if __name__ == "__main__":
+              main()
+          PY
